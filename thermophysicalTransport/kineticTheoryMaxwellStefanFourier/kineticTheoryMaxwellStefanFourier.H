@@ -112,6 +112,12 @@ class kineticTheoryMaxwellStefanFourier
         //  of the species
         mutable PtrList<surfaceScalarField> jexp_;
 
+        //- Enable Soret (thermal) diffusion
+        Switch thermalDiffusion_;
+
+        //- Species thermal diffusion coefficients [kg/m/s]
+        mutable PtrList<volScalarField> DT_;
+
         //- List of effective (mixture) mass diffusivity fields
         mutable PtrList<volScalarField> Di_;
 
@@ -187,6 +193,12 @@ class kineticTheoryMaxwellStefanFourier
 
         //- Update jexp_ if not yet constructed and return
         const PtrList<surfaceScalarField>& jexp() const;
+
+        //- Update DT_ from the kinetic-theory thermal diffusion coefficients
+        void updateDT() const;
+
+        //- Update DT_ if not yet constructed and return
+        const PtrList<volScalarField>& DT() const;
 
         //- Update Di_ if not yet constructed and return
         const PtrList<volScalarField>& Di() const;

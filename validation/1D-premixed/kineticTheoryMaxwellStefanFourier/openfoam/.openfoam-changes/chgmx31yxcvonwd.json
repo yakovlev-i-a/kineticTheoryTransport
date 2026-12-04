@@ -1,0 +1,11 @@
+{
+  "changeId": "chgmx31yxcvonwd",
+  "at": "2026-11-30T09:15:34.879Z",
+  "file": "system/controlDict",
+  "entry": "startFrom",
+  "old": "startTime",
+  "new": "latestTime",
+  "existedBefore": true,
+  "afterHash": "6c7f15f2327bcfcdbc19911fd88d0ce15f5d7352fa739882b0b3fe3b320fddcb",
+  "tool": "openfoam_dict_set"
+}

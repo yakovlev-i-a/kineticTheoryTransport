@@ -1,0 +1,14 @@
+{
+  "case": "4.1 1D premixed CH4/air phi=1",
+  "transport_model": "mixture-averaged",
+  "T_in_K": 300.0,
+  "p_Pa": 101325.0,
+  "Su_m_s": 0.37431453191579617,
+  "T_max_K": 2230.0712165491123,
+  "x_max_qdot_m": 0.03523193359375,
+  "n_points": 233,
+  "dx_min_m": 2.4414062499977796e-06,
+  "dx_max_m": 0.010000000000000002,
+  "Y_CH4_unburnt": 0.055186665982729706,
+  "Y_O2_unburnt": 0.2201412376857934
+}

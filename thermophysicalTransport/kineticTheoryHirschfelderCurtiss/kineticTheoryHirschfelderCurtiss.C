@@ -121,6 +121,39 @@ updateDm() const
             (1 - Y[i])/Wm
            /max(sumXbyD, dimensionedScalar(sumXbyD.dimensions(), small))
         );
+
+        // Предел чистого вида: при Y[i] -> 1 числитель (1 - Y[i]) и
+        // знаменатель sum_{j!=i} Xj/Dij одновременно стремятся к нулю,
+        // уравнение (21) становится неопределённым, а Dm обращается в 0.
+        // В этом пределе берём коэффициент самодиффузии D_ii (как в
+        // реализации авторов).
+        const scalar pureTol = 1 - 1e-6;
+
+        scalarField& Dmi = Dm_[i].primitiveFieldRef();
+        const scalarField& Yi = Y[i].primitiveField();
+        forAll(Dmi, celli)
+        {
+            if (Yi[celli] > pureTol)
+            {
+                Dmi[celli] = mixture.Djk(i, i, p[celli], T[celli]);
+            }
+        }
+
+        forAll(Y[i].boundaryField(), patchi)
+        {
+            scalarField& Dmb = Dm_[i].boundaryFieldRef()[patchi];
+            const scalarField& Yb = Y[i].boundaryField()[patchi];
+            const scalarField& pb = p.boundaryField()[patchi];
+            const scalarField& Tb = T.boundaryField()[patchi];
+
+            forAll(Dmb, facei)
+            {
+                if (Yb[facei] > pureTol)
+                {
+                    Dmb[facei] = mixture.Djk(i, i, pb[facei], Tb[facei]);
+                }
+            }
+        }
     }
 }
 
@@ -195,6 +228,103 @@ phiVc() const
 }
 
 
+template<class laminarThermophysicalTransportModel>
+void kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::
+updateDT() const
+{
+    const PtrList<volScalarField>& Y = this->thermo().Y();
+    const volScalarField& p = this->thermo().p();
+    const volScalarField& T = this->thermo().T();
+
+    const kineticTheoryMixture& mixture =
+        dynamicCast<const kineticTheoryMixture>(this->thermo());
+
+    const label nsp = Y.size();
+
+    // One L-matrix solve per cell/face gives every species' coefficient at
+    // once; solving per species would repeat the same system nsp times
+    if (DT_.size() != nsp)
+    {
+        DT_.setSize(nsp);
+
+        forAll(Y, i)
+        {
+            DT_.set
+            (
+                i,
+                new volScalarField
+                (
+                    IOobject
+                    (
+                        "DT_" + Y[i].name(),
+                        T.mesh().time().name(),
+                        T.mesh(),
+                        IOobject::NO_READ,
+                        IOobject::NO_WRITE,
+                        false
+                    ),
+                    T.mesh(),
+                    dimensionedScalar(dimDynamicViscosity, 0.0)
+                )
+            );
+        }
+    }
+
+    scalarField y(nsp);
+    scalarField dt(nsp);
+
+    forAll(T, celli)
+    {
+        forAll(Y, j)
+        {
+            y[j] = Y[j][celli];
+        }
+
+        mixture.DTi(dt, y, p[celli], T[celli]);
+
+        forAll(Y, i)
+        {
+            DT_[i].primitiveFieldRef()[celli] = dt[i];
+        }
+    }
+
+    forAll(T.boundaryField(), patchi)
+    {
+        const scalarField& pf = p.boundaryField()[patchi];
+        const scalarField& Tf = T.boundaryField()[patchi];
+
+        forAll(Tf, facei)
+        {
+            forAll(Y, j)
+            {
+                y[j] = Y[j].boundaryField()[patchi][facei];
+            }
+
+            mixture.DTi(dt, y, pf[facei], Tf[facei]);
+
+            forAll(Y, i)
+            {
+                DT_[i].boundaryFieldRef()[patchi][facei] = dt[i];
+            }
+        }
+    }
+}
+
+
+
+template<class laminarThermophysicalTransportModel>
+const PtrList<volScalarField>&
+kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::DT() const
+{
+    if (!DT_.size())
+    {
+        updateDT();
+    }
+
+    return DT_;
+}
+
+
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
 template<class laminarThermophysicalTransportModel>
@@ -210,7 +340,8 @@ kineticTheoryHirschfelderCurtiss
         typeName,
         momentumTransport,
         thermo
-    )
+    ),
+    thermalDiffusion_(false)
 {
     read();
 }
@@ -222,8 +353,19 @@ template<class laminarThermophysicalTransportModel>
 bool kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::
 read()
 {
-    return
+    const bool ok =
         unityLewisFourier<laminarThermophysicalTransportModel>::read();
+
+    thermalDiffusion_ =
+        this->typeDict().template lookupOrDefault<Switch>
+        (
+            "thermalDiffusion",
+            false
+        );
+
+    DT_.clear();
+
+    return ok;
 }
 
 
@@ -299,17 +441,31 @@ kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::j
     const volScalarField Wm(this->thermo().W());
     const volScalarField& Di = Dm()[i];
 
-    return surfaceScalarField::New
+    tmp<surfaceScalarField> tj
     (
-        IOobject::groupName
+        surfaceScalarField::New
         (
-            "j(" + Yi.name() + ')',
-            this->thermo().phaseName()
-        ),
-       -fvc::interpolate(rho*Di)*fvc::snGrad(Yi)
-       -fvc::interpolate(rho*Di*Yi/Wm)*fvc::snGrad(Wm)
-      + (phiVc()/rho.mesh().magSf())*fvc::interpolate(Yi)
+            IOobject::groupName
+            (
+                "j(" + Yi.name() + ')',
+                this->thermo().phaseName()
+            ),
+           -fvc::interpolate(rho*Di)*fvc::snGrad(Yi)
+           -fvc::interpolate(rho*Di*Yi/Wm)*fvc::snGrad(Wm)
+          + (phiVc()/rho.mesh().magSf())*fvc::interpolate(Yi)
+        )
     );
+
+    if (thermalDiffusion_)
+    {
+        const volScalarField& T = this->thermo().T();
+
+        tj.ref() -=
+            fvc::interpolate(DT()[i])
+           *fvc::snGrad(T)/fvc::interpolate(T);
+    }
+
+    return tj;
 }
 
 
@@ -330,13 +486,27 @@ kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::j
     const scalarField& Dip = Dm()[i].boundaryField()[patchi];
     const fvMesh& mesh = Yi.mesh();
 
-    return
+    tmp<scalarField> tj
+    (
       - rhop*Dip*Yi.boundaryField()[patchi].snGrad()
       - rhop*Dip*Yi.boundaryField()[patchi]/Wmp*snGradWmp
       + (
             phiVc().boundaryField()[patchi]
            /mesh.magSf().boundaryField()[patchi]
-        )*Yi.boundaryField()[patchi];
+        )*Yi.boundaryField()[patchi]
+    );
+
+    if (thermalDiffusion_)
+    {
+        const volScalarField& T = this->thermo().T();
+
+        tj.ref() -=
+            DT()[i].boundaryField()[patchi]
+           *T.boundaryField()[patchi].snGrad()
+           /T.boundaryField()[patchi];
+    }
+
+    return tj;
 }
 
 
@@ -359,6 +529,18 @@ kineticTheoryHirschfelderCurtiss<laminarThermophysicalTransportModel>::divj
     );
 
     tDivj.ref() += fvm::div(phiVc(), Yi, "div(phi,Yi_h)");
+
+    if (thermalDiffusion_)
+    {
+        const volScalarField& T = this->thermo().T();
+
+        tDivj.ref() -= fvc::div
+        (
+            fvc::interpolate(DT()[i])
+           *fvc::snGrad(T)/fvc::interpolate(T)
+           *T.mesh().magSf()
+        );
+    }
 
     return tDivj;
 }
@@ -503,6 +685,11 @@ predict()
     unityLewisFourier<laminarThermophysicalTransportModel>::predict();
     updateDm();
     updateVc();
+
+    if (thermalDiffusion_)
+    {
+        updateDT();
+    }
 }
 
 
@@ -523,6 +710,7 @@ topoChange
 {
     Dm_.clear();
     phiVcPtr_.clear();
+    DT_.clear();
 }
 
 
@@ -535,6 +723,7 @@ mapMesh
 {
     Dm_.clear();
     phiVcPtr_.clear();
+    DT_.clear();
 }
 
 
@@ -547,6 +736,7 @@ distribute
 {
     Dm_.clear();
     phiVcPtr_.clear();
+    DT_.clear();
 }
 
 

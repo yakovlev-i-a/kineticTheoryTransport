@@ -43,6 +43,7 @@ SourceFiles
 #define kineticTheoryMixture_H
 
 #include "typeInfo.H"
+#include "scalarField.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -73,6 +74,24 @@ public:
         (
             const label i,
             const label j,
+            const scalar p,
+            const scalar T
+        ) const = 0;
+
+        //- Thermal diffusion coefficients of all species [kg/m/s]
+        virtual void DTi
+        (
+            scalarField& dt,
+            const scalarField& y,
+            const scalar p,
+            const scalar T
+        ) const = 0;
+
+        //- Scalar thermal diffusion coefficient of species i [kg/m/s]
+        virtual scalar DTi
+        (
+            const label i,
+            const scalarField& y,
             const scalar p,
             const scalar T
         ) const = 0;

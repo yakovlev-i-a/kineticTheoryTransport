@@ -101,6 +101,31 @@ $$ \mathbf{j}_i = -\rho D_{ii}^{\mathrm{Fick}} \nabla Y_i - \sum_{j \ne i} \rho 
 where $D_{ii}^{\mathrm{Fick}}$ is the implicit (diagonal) part and
 $D_{ij}^{\mathrm{Fick}}$ the explicit (off-diagonal) part.
 
+### Thermal diffusion (Soret) — all three models
+
+Optional and **off by default**. When `thermalDiffusion yes;` is set, each model
+adds the thermal-diffusion mass flux
+
+$$ \mathbf{j}_i^{\mathrm{Th}} = -D_i^T \frac{\nabla T}{T} $$
+
+with $D_i^T$ in $\mathrm{kg\,m^{-1}s^{-1}}$ computed inside the library from the
+multicomponent Chapman–Enskog (Dixon–Lewis) theory — the same system Cantera's
+`MultiTransport::getThermalDiffCoeffs` solves (Kee et al. 2003, Eq. 12.126;
+collision-integral tables of Monchick–Mason). Nothing is read from the
+dictionary: one $3N\times3N$ system is solved per cell/face (active species
+only), so the cost is ~15 % of a chemistry-dominated step.
+
+Where the term enters:
+
+- `kineticTheoryFickianFourier` — added to `j()`, `j(patch)` and `divj()`;
+- `kineticTheoryHirschfelderCurtiss` — the same, but **not** to the correction
+  velocity (the Soret flux already sums to zero, $\sum_i D_i^T = 0$);
+- `kineticTheoryMaxwellStefanFourier` — added to the explicit off-diagonal flux
+  `jexp_`, exactly as the native `MaxwellStefan` model does.
+
+The energy equation stays consistent: only the $(h_i-h_d)$ part of the Soret
+flux is diffused ($d = $ default specie).
+
 ### Energy equation
 
 All three models add the differential-diffusion enthalpy flux
@@ -178,27 +203,34 @@ laminar
     // model           kineticTheoryFickianFourier;          // mixture-averaged
     // model           kineticTheoryHirschfelderCurtiss;     // + grad(W_m) + correction velocity
     model           kineticTheoryMaxwellStefanFourier;     // strict Stefan-Maxwell
+
+    thermalDiffusion yes;    // Soret flux, D_i^T from Chapman-Enskog; default no
 }
 ```
 
 ## Validation
 
-`validation/validate_vs_cantera.py` checks the kinetic-theory equations against
-Cantera (gri30, mixture-averaged). Result:
+`validation/` reproduces the paper's cases with Cantera 3.2 and GRI-Mech 3.0;
+`validation/README.md` is the overview, each package has its own README.
 
-| quantity | T=300 K | T=1800 K |
-|---|---|---|
-| $\mu$ | 1.24% | 0.40% |
-| $\kappa$ | 1.28% | 0.22% |
-| $D_{k,\mathrm{mix}}$ | 0.14–1.35% | 0.01–0.28% |
+- `1D-premixed/kineticTheoryHirschfelderCurtiss/` — CH₄/air premixed flame,
+  12.5 µm grid: rms 0.19 % of the temperature range against Cantera
+  mixture-averaged, $\Delta S_u = -3.4\%$.
+- `1D-premixed/kineticTheoryMaxwellStefanFourier/` — the same flame against
+  Cantera multicomponent: rms 0.10 %, $S_u$ reproduced to 0.1–0.2 %.
+- `2D-counterflow/` — counterflow diffusion flame, 25 µm grid: rms 30.6/30.9 K
+  (1.7 %), radicals 24–70 % below Cantera.
+- `1D-premixed/h2-air-soret/` — **thermal diffusion**: H₂/air premixed flame,
+  Soret on/off, measured differentially on two anchored flames:
+  $\Delta S = 0.19$ m/s ($7.7$–$8.1\%$ of $S_L$) against Cantera
+  multicomponent $0.1875$ m/s ($8.16\%$) — agreement within the $\pm4\%$
+  resolution of the protocol. The pointwise $D_i^T$ agrees with Cantera's
+  `thermal_diff_coeffs` (multicomponent) to a median 0.3–0.9 % over
+  300–2380 K.
 
-The `validation/` test case is a 2D counterflow flame (GRI 3.0, 53 species,
-325 reactions), run with `foamRun -libs ("libkineticTheoryTransport.so")`.
-
-The three diffusion models are exercised on the DRM-19 (21 species) premixed
-CH₄/air flame. For CH₄/air the mixture-averaged and Stefan–Maxwell closures
-agree to within 1–2% (as expected); the difference becomes significant for
-H₂/air or mixtures with heavy hydrocarbons.
+The models are exercised with `foamRun`; the library is selected in
+`constant/thermophysicalTransport` and requested through `libs` in
+`system/controlDict`, so no `-libs` flag is needed on the command line.
 
 ## Notes for developers
 

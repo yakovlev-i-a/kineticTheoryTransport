@@ -113,9 +113,6 @@ public:
                 //- List of Wilke weights
                 mutable scalarList w_;
 
-                //- Viscosity cache state (Wilke weights reused by kappa)
-                mutable bool muCached_;
-
                 //- Calculate the Wilke weights and store in w_
                 void WilkeWeights(const scalar p, const scalar T) const;
 
@@ -150,6 +147,17 @@ private:
 
         //- Mutable storage for the cell/face mixture transport data
         mutable transportMixtureType transportMixture_;
+
+        //- Lennard-Jones (possibly polar-corrected) pair parameters:
+        //  well depth [J], collision diameter [m] and reduced dipole moment
+        void pairParams
+        (
+            const label i,
+            const label j,
+            scalar& epsilon,
+            scalar& sigma,
+            scalar& deltastar
+        ) const;
 
 
 public:
@@ -200,6 +208,28 @@ public:
         (
             const label i,
             const label j,
+            const scalar p,
+            const scalar T
+        ) const;
+
+        //- Thermal diffusion coefficients of all species [kg/m/s], computed
+        //  from the multicomponent Chapman-Enskog (Dixon-Lewis) theory, as
+        //  implemented in Cantera's MultiTransport::getThermalDiffCoeffs
+        //  (Kee et al. 2003, Eq. 12.126). y is the mass-fraction field of the
+        //  cell/face; dt is resized to the number of species.
+        void DTi
+        (
+            scalarField& dt,
+            const scalarField& y,
+            const scalar p,
+            const scalar T
+        ) const;
+
+        //- Scalar thermal diffusion coefficient of species i [kg/m/s]
+        scalar DTi
+        (
+            const label i,
+            const scalarField& y,
             const scalar p,
             const scalar T
         ) const;

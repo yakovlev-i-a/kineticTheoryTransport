@@ -109,6 +109,12 @@ class kineticTheoryHirschfelderCurtiss
         //- Correction-velocity mass flux rho*V_c & S_f [kg/s]
         mutable autoPtr<surfaceScalarField> phiVcPtr_;
 
+        //- Enable Soret (thermal) diffusion
+        Switch thermalDiffusion_;
+
+        //- Species thermal diffusion coefficients [kg/m/s]
+        mutable PtrList<volScalarField> DT_;
+
 
     // Private Member Functions
 
@@ -123,6 +129,12 @@ class kineticTheoryHirschfelderCurtiss
 
         //- Return the correction-velocity mass flux
         const surfaceScalarField& phiVc() const;
+
+        //- Update DT_ from the kinetic-theory thermal diffusion coefficients
+        void updateDT() const;
+
+        //- Update DT_ if not yet constructed and return
+        const PtrList<volScalarField>& DT() const;
 
 
 public:

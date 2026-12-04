@@ -350,6 +350,24 @@ updateDii() const
         }
     }
 
+    // Soret (thermal) diffusion: add the thermal-diffusion flux to the
+    // explicit part, so that it enters j() and divj() and, with
+    // j_d = -sum_{i!=d} j_i, stays mass conservative
+    if (thermalDiffusion_)
+    {
+        const volScalarField& T = this->thermo().T();
+
+        forAll(Y, i)
+        {
+            if (i != d)
+            {
+                jexp_[i] -=
+                    fvc::interpolate(DT()[i])
+                   *fvc::snGrad(T)/fvc::interpolate(T);
+            }
+        }
+    }
+
     // Вычислить эффективную диффузию видов, если требуется
     if (!Di_.empty())
     {
@@ -406,6 +424,103 @@ jexp() const
 
 
 template<class laminarThermophysicalTransportModel>
+void kineticTheoryMaxwellStefanFourier<laminarThermophysicalTransportModel>::
+updateDT() const
+{
+    const PtrList<volScalarField>& Y = this->thermo().Y();
+    const volScalarField& p = this->thermo().p();
+    const volScalarField& T = this->thermo().T();
+
+    const kineticTheoryMixture& mixture =
+        dynamicCast<const kineticTheoryMixture>(this->thermo());
+
+    const label nsp = Y.size();
+
+    // One L-matrix solve per cell/face gives every species' coefficient at
+    // once; solving per species would repeat the same system nsp times
+    if (DT_.size() != nsp)
+    {
+        DT_.setSize(nsp);
+
+        forAll(Y, i)
+        {
+            DT_.set
+            (
+                i,
+                new volScalarField
+                (
+                    IOobject
+                    (
+                        "DT_" + Y[i].name(),
+                        T.mesh().time().name(),
+                        T.mesh(),
+                        IOobject::NO_READ,
+                        IOobject::NO_WRITE,
+                        false
+                    ),
+                    T.mesh(),
+                    dimensionedScalar(dimDynamicViscosity, 0.0)
+                )
+            );
+        }
+    }
+
+    scalarField y(nsp);
+    scalarField dt(nsp);
+
+    forAll(T, celli)
+    {
+        forAll(Y, j)
+        {
+            y[j] = Y[j][celli];
+        }
+
+        mixture.DTi(dt, y, p[celli], T[celli]);
+
+        forAll(Y, i)
+        {
+            DT_[i].primitiveFieldRef()[celli] = dt[i];
+        }
+    }
+
+    forAll(T.boundaryField(), patchi)
+    {
+        const scalarField& pf = p.boundaryField()[patchi];
+        const scalarField& Tf = T.boundaryField()[patchi];
+
+        forAll(Tf, facei)
+        {
+            forAll(Y, j)
+            {
+                y[j] = Y[j].boundaryField()[patchi][facei];
+            }
+
+            mixture.DTi(dt, y, pf[facei], Tf[facei]);
+
+            forAll(Y, i)
+            {
+                DT_[i].boundaryFieldRef()[patchi][facei] = dt[i];
+            }
+        }
+    }
+}
+
+
+
+template<class laminarThermophysicalTransportModel>
+const PtrList<volScalarField>&
+kineticTheoryMaxwellStefanFourier<laminarThermophysicalTransportModel>::DT() const
+{
+    if (!DT_.size())
+    {
+        updateDT();
+    }
+
+    return DT_;
+}
+
+
+template<class laminarThermophysicalTransportModel>
 const PtrList<volScalarField>&
 kineticTheoryMaxwellStefanFourier<laminarThermophysicalTransportModel>::
 Di() const
@@ -417,7 +532,7 @@ Di() const
         updateDii();
     }
 
-    return Dii_;
+    return Di_;
 }
 
 
@@ -439,6 +554,8 @@ kineticTheoryMaxwellStefanFourier
     ),
 
     TopoChangeableMeshObject<fvMesh>(*this),
+
+    thermalDiffusion_(false),
 
     W(this->thermo().species().size()),
 
@@ -471,7 +588,20 @@ read()
 {
     // Никаких бинарных D из словаря: они вычисляются на лету из
     // кинетической теории (kineticTheoryMulticomponentMixture::Djk).
-    return unityLewisFourier<laminarThermophysicalTransportModel>::read();
+
+    const bool ok =
+        unityLewisFourier<laminarThermophysicalTransportModel>::read();
+
+    thermalDiffusion_ =
+        this->typeDict().template lookupOrDefault<Switch>
+        (
+            "thermalDiffusion",
+            false
+        );
+
+    DT_.clear();
+
+    return ok;
 }
 
 
@@ -627,7 +757,7 @@ q
       - (
             this->alpha().boundaryField()[patchi]
            *this->kappaEff(patchi)
-           *this->thermo().T().boundaryField()[patchi]
+           *this->thermo().T().boundaryField()[patchi].snGrad()
         )
     );
 
@@ -855,6 +985,11 @@ predict()
 {
     unityLewisFourier<laminarThermophysicalTransportModel>::predict();
     updateDii();
+
+    if (thermalDiffusion_)
+    {
+        updateDT();
+    }
 }
 
 
@@ -876,6 +1011,7 @@ topoChange
     // Delete the cached Dii and jexp, will be re-created in predict
     Dii_.clear();
     jexp_.clear();
+    DT_.clear();
 
     // Clear Di elements (if any) individually so the entire list is still
     // marked as to be computed from now on
@@ -895,6 +1031,7 @@ mapMesh
 {
     Dii_.clear();
     jexp_.clear();
+    DT_.clear();
 
     forAll(Di_, i)
     {
@@ -912,6 +1049,7 @@ distribute
 {
     Dii_.clear();
     jexp_.clear();
+    DT_.clear();
 
     forAll(Di_, i)
     {

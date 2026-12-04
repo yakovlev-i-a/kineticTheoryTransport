@@ -1,0 +1,9 @@
+#!/bin/sh
+cd "${0%/*}" || exit 1
+. $WM_PROJECT_DIR/bin/tools/RunFunctions
+
+runApplication blockMesh
+runApplication checkMesh
+runApplication decomposePar -cellProc
+runParallel foamRun -libs '"libkineticTheoryTransport.so"' 6
+runApplication reconstructPar

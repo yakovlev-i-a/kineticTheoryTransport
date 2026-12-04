@@ -81,6 +81,12 @@ class kineticTheoryFickianFourier
         //- Mass diffusion coefficients in the mixture [m^2/s]
         mutable PtrList<volScalarField> Dm_;
 
+        //- Enable Soret (thermal) diffusion
+        Switch thermalDiffusion_;
+
+        //- Species thermal diffusion coefficients [kg/m/s]
+        mutable PtrList<volScalarField> DT_;
+
 
     // Private Member Functions
 
@@ -89,6 +95,12 @@ class kineticTheoryFickianFourier
 
         //- Update Dm_ if not yet constructed and return
         const PtrList<volScalarField>& Dm() const;
+
+        //- Update DT_ from the kinetic-theory thermal diffusion coefficients
+        void updateDT() const;
+
+        //- Update DT_ if not yet constructed and return
+        const PtrList<volScalarField>& DT() const;
 
 
 public:
@@ -151,6 +163,21 @@ public:
             const volScalarField& Yi,
             const label patchi
         ) const;
+
+        //- Return the specie flux for the given specie mass-fraction
+        //  [kg/m^2/s]
+        virtual tmp<surfaceScalarField> j(const volScalarField& Yi) const;
+
+        //- Return the specie flux for the given specie mass-fraction
+        //  for patch [kg/m^2/s]
+        virtual tmp<scalarField> j
+        (
+            const volScalarField& Yi,
+            const label patchi
+        ) const;
+
+        //- Return the source term for the given specie mass-fraction equation
+        virtual tmp<fvScalarMatrix> divj(volScalarField& Yi) const;
 
         //- Return the heat flux [W/m^2]
         virtual tmp<surfaceScalarField> q() const;

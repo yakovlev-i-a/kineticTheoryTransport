@@ -1,0 +1,36 @@
+{
+  "mix_off": {
+    "transport": "mixture-averaged",
+    "soret": false,
+    "Su": 2.338631588188159,
+    "Tmax": 2381.896695087036,
+    "x_qdot": 0.0700341796875,
+    "n_points": 186
+  },
+  "mix_on": {
+    "transport": "mixture-averaged",
+    "soret": true,
+    "Su": 2.1287000711977897,
+    "Tmax": 2376.455380357854,
+    "x_qdot": 0.0700390625,
+    "n_points": 195
+  },
+  "multi_off": {
+    "transport": "multicomponent",
+    "soret": false,
+    "Su": 2.2972204001919256,
+    "Tmax": 2381.966384420927,
+    "x_qdot": 0.0700341796875,
+    "n_points": 187
+  },
+  "multi_on": {
+    "transport": "multicomponent",
+    "soret": true,
+    "Su": 2.109707713048775,
+    "Tmax": 2377.2441611709255,
+    "x_qdot": 0.0700390625,
+    "n_points": 195
+  },
+  "mix_delta": -8.976681836107947,
+  "multi_delta": -8.162590194980186
+}

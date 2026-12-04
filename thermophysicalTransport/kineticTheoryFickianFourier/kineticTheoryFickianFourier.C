@@ -118,6 +118,39 @@ updateDm() const
             (1 - Y[i])/Wm
            /max(sumXbyD, dimensionedScalar(sumXbyD.dimensions(), small))
         );
+
+        // Предел чистого вида: при Y[i] -> 1 числитель (1 - Y[i]) и
+        // знаменатель sum_{j!=i} Xj/Dij одновременно стремятся к нулю,
+        // уравнение (21) становится неопределённым, а Dm обращается в 0.
+        // В этом пределе берём коэффициент самодиффузии D_ii (как в
+        // реализации авторов).
+        const scalar pureTol = 1 - 1e-6;
+
+        scalarField& Dmi = Dm_[i].primitiveFieldRef();
+        const scalarField& Yi = Y[i].primitiveField();
+        forAll(Dmi, celli)
+        {
+            if (Yi[celli] > pureTol)
+            {
+                Dmi[celli] = mixture.Djk(i, i, p[celli], T[celli]);
+            }
+        }
+
+        forAll(Y[i].boundaryField(), patchi)
+        {
+            scalarField& Dmb = Dm_[i].boundaryFieldRef()[patchi];
+            const scalarField& Yb = Y[i].boundaryField()[patchi];
+            const scalarField& pb = p.boundaryField()[patchi];
+            const scalarField& Tb = T.boundaryField()[patchi];
+
+            forAll(Dmb, facei)
+            {
+                if (Yb[facei] > pureTol)
+                {
+                    Dmb[facei] = mixture.Djk(i, i, pb[facei], Tb[facei]);
+                }
+            }
+        }
     }
 }
 
@@ -132,6 +165,103 @@ kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::Dm() const
     }
 
     return Dm_;
+}
+
+
+template<class laminarThermophysicalTransportModel>
+void kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::
+updateDT() const
+{
+    const PtrList<volScalarField>& Y = this->thermo().Y();
+    const volScalarField& p = this->thermo().p();
+    const volScalarField& T = this->thermo().T();
+
+    const kineticTheoryMixture& mixture =
+        dynamicCast<const kineticTheoryMixture>(this->thermo());
+
+    const label nsp = Y.size();
+
+    // One L-matrix solve per cell/face gives every species' coefficient at
+    // once; solving per species would repeat the same system nsp times
+    if (DT_.size() != nsp)
+    {
+        DT_.setSize(nsp);
+
+        forAll(Y, i)
+        {
+            DT_.set
+            (
+                i,
+                new volScalarField
+                (
+                    IOobject
+                    (
+                        "DT_" + Y[i].name(),
+                        T.mesh().time().name(),
+                        T.mesh(),
+                        IOobject::NO_READ,
+                        IOobject::NO_WRITE,
+                        false
+                    ),
+                    T.mesh(),
+                    dimensionedScalar(dimDynamicViscosity, 0.0)
+                )
+            );
+        }
+    }
+
+    scalarField y(nsp);
+    scalarField dt(nsp);
+
+    forAll(T, celli)
+    {
+        forAll(Y, j)
+        {
+            y[j] = Y[j][celli];
+        }
+
+        mixture.DTi(dt, y, p[celli], T[celli]);
+
+        forAll(Y, i)
+        {
+            DT_[i].primitiveFieldRef()[celli] = dt[i];
+        }
+    }
+
+    forAll(T.boundaryField(), patchi)
+    {
+        const scalarField& pf = p.boundaryField()[patchi];
+        const scalarField& Tf = T.boundaryField()[patchi];
+
+        forAll(Tf, facei)
+        {
+            forAll(Y, j)
+            {
+                y[j] = Y[j].boundaryField()[patchi][facei];
+            }
+
+            mixture.DTi(dt, y, pf[facei], Tf[facei]);
+
+            forAll(Y, i)
+            {
+                DT_[i].boundaryFieldRef()[patchi][facei] = dt[i];
+            }
+        }
+    }
+}
+
+
+
+template<class laminarThermophysicalTransportModel>
+const PtrList<volScalarField>&
+kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::DT() const
+{
+    if (!DT_.size())
+    {
+        updateDT();
+    }
+
+    return DT_;
 }
 
 
@@ -150,7 +280,8 @@ kineticTheoryFickianFourier
         typeName,
         momentumTransport,
         thermo
-    )
+    ),
+    thermalDiffusion_(false)
 {
     read();
 }
@@ -161,8 +292,19 @@ kineticTheoryFickianFourier
 template<class laminarThermophysicalTransportModel>
 bool kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::read()
 {
-    return
+    const bool ok =
         unityLewisFourier<laminarThermophysicalTransportModel>::read();
+
+    thermalDiffusion_ =
+        this->typeDict().template lookupOrDefault<Switch>
+        (
+            "thermalDiffusion",
+            false
+        );
+
+    DT_.clear();
+
+    return ok;
 }
 
 
@@ -223,6 +365,81 @@ kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::DEff
     return
         this->momentumTransport().rho().boundaryField()[patchi]
        *Dm()[this->thermo().specieIndex(Yi)].boundaryField()[patchi];
+}
+
+
+template<class laminarThermophysicalTransportModel>
+tmp<surfaceScalarField>
+kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::j
+(
+    const volScalarField& Yi
+) const
+{
+    if (!thermalDiffusion_)
+    {
+        return unityLewisFourier
+            <laminarThermophysicalTransportModel>::j(Yi);
+    }
+
+    const label i = this->thermo().specieIndex(Yi);
+    const volScalarField& T = this->thermo().T();
+
+    return
+        unityLewisFourier<laminarThermophysicalTransportModel>::j(Yi)
+      - fvc::interpolate(DT()[i])
+       *fvc::snGrad(T)/fvc::interpolate(T);
+}
+
+
+template<class laminarThermophysicalTransportModel>
+tmp<scalarField>
+kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::j
+(
+    const volScalarField& Yi,
+    const label patchi
+) const
+{
+    if (!thermalDiffusion_)
+    {
+        return unityLewisFourier
+            <laminarThermophysicalTransportModel>::j(Yi, patchi);
+    }
+
+    const label i = this->thermo().specieIndex(Yi);
+    const volScalarField& T = this->thermo().T();
+
+    return
+        unityLewisFourier<laminarThermophysicalTransportModel>::j(Yi, patchi)
+      - DT()[i].boundaryField()[patchi]
+       *T.boundaryField()[patchi].snGrad()
+       /T.boundaryField()[patchi];
+}
+
+
+template<class laminarThermophysicalTransportModel>
+tmp<fvScalarMatrix>
+kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::divj
+(
+    volScalarField& Yi
+) const
+{
+    if (!thermalDiffusion_)
+    {
+        return unityLewisFourier
+            <laminarThermophysicalTransportModel>::divj(Yi);
+    }
+
+    const label i = this->thermo().specieIndex(Yi);
+    const volScalarField& T = this->thermo().T();
+
+    return
+        unityLewisFourier<laminarThermophysicalTransportModel>::divj(Yi)
+      - fvc::div
+        (
+            fvc::interpolate(DT()[i])
+           *fvc::snGrad(T)/fvc::interpolate(T)
+           *T.mesh().magSf()
+        );
 }
 
 
@@ -427,6 +644,11 @@ void kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::predict()
 {
     unityLewisFourier<laminarThermophysicalTransportModel>::predict();
     updateDm();
+
+    if (thermalDiffusion_)
+    {
+        updateDT();
+    }
 }
 
 
@@ -444,6 +666,7 @@ void kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::topoChang
 )
 {
     Dm_.clear();
+    DT_.clear();
 }
 
 
@@ -454,6 +677,7 @@ void kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::mapMesh
 )
 {
     Dm_.clear();
+    DT_.clear();
 }
 
 
@@ -464,6 +688,7 @@ void kineticTheoryFickianFourier<laminarThermophysicalTransportModel>::distribut
 )
 {
     Dm_.clear();
+    DT_.clear();
 }
 
 
