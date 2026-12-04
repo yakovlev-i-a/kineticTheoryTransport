@@ -2,7 +2,9 @@
 
 An OpenFOAM-v14 library implementing **detailed multicomponent transport**
 based on the standard kinetic theory of gases (Chapman–Enskog /
-Lennard–Jones + Stockmayer correction) for reacting flows.
+Lennard–Jones + Stockmayer correction) for reacting flows, with optional
+**Soret (thermal-diffusion)** coefficients computed from the same kinetic
+theory.
 
 The library provides **three species-diffusion closures**, from the cheap
 mixture-averaged approximation up to the strict coupled Stefan–Maxwell
@@ -14,8 +16,9 @@ formulation:
 | `kineticTheoryHirschfelderCurtiss` | mixture-averaged + $\frac{Y_i}{W_m}\nabla W_m$ + correction velocity | medium |
 | `kineticTheoryMaxwellStefanFourier` | strict multicomponent (Stefan–Maxwell → generalised Fick) | high |
 
-A port of the `standardKinetic/of-11` fork to OpenFOAM-v14 as a **standalone
-library** (no modification of the native OpenFOAM sources).
+A **standalone library**: the native OpenFOAM sources are not modified, so
+it is enabled per case through the usual `libs`/`constant/thermophysicalTransport`
+entries.
 
 ## Attribution and license
 
